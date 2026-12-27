@@ -29,7 +29,6 @@ struct SettingsView: View {
                         }
                     }
                     .disabled(importing)
-
                     Text("支持 .ipa / .p12 / .mobileprovision：IPA 自动归入「资源」；证书和描述文件会跳到「证书」页，按提示输入 p12 密码即可。也可以在微信或「文件」App 里用「用其他应用打开」发到无忧签。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -98,7 +97,10 @@ struct SettingsView: View {
                     .padding(.vertical, 6)
                 }
             }
-            .navigationTitle("设置")
+            .safeAreaInset(edge: .top, spacing: 0) {
+                WYPageHeader("设置")
+            }
+            .toolbar(.hidden, for: .navigationBar)
             .onAppear { refreshCacheSize() }
             .alert("已清理", isPresented: $showClearDone) {
                 Button("好", role: .cancel) {}

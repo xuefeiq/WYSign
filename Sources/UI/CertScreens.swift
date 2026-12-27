@@ -22,7 +22,6 @@ struct CertScreens: View {
                 } footer: {
                     Text("导入证书全程不联网；也可在微信里用“其他应用打开”把 p12 / 描述文件直接发到无忧签。")
                 }
-
                 Section("已有证书（\(state.certs.count)）") {
                     if state.certs.isEmpty {
                         Text("暂无").foregroundStyle(.secondary)
@@ -39,7 +38,10 @@ struct CertScreens: View {
                     }
                 }
             }
-            .navigationTitle("证书")
+            .safeAreaInset(edge: .top, spacing: 0) {
+                WYPageHeader("证书")
+            }
+            .toolbar(.hidden, for: .navigationBar)
             .onAppear { consumeOpenImportFlag() }
             .onChange(of: state.openCertImport) { newValue in
                 if newValue { consumeOpenImportFlag() }
@@ -121,7 +123,6 @@ struct ImportCertSheet: View {
                     Text("按钮已换成系统原生选择器，不会再因格式置灰。也可以从下面「收件箱文件」列表里直接点选。")
                         .font(.caption)
                 }
-
                 if !inboxFiles.isEmpty {
                     Section("收件箱文件（点选填入）") {
                         ForEach(inboxFiles, id: \.self) { url in
@@ -142,12 +143,10 @@ struct ImportCertSheet: View {
                         }
                     }
                 }
-
                 Section("密码与备注") {
                     SecureField("p12 密码（导出时设置的）", text: $password)
                     TextField("备注名（可空）", text: $alias)
                 }
-
                 Section {
                     Button("导入") {
                         guard let p = p12URL, let pr = profileURL else { return }
@@ -255,5 +254,7 @@ struct AppleIDPlaceholderView: View {
         }
         .padding()
         .navigationTitle("Apple ID 自签")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
     }
 }
