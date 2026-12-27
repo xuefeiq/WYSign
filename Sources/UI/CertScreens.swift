@@ -28,12 +28,18 @@ struct CertScreens: View {
                     }
                     ForEach(state.certs) { c in
                         CertRow(cert: c)
-                            .swipeActions {
+                            .swipeActions(edge: .trailing) {
                                 Button(role: .destructive) {
                                     state.deleteCert(c)
                                 } label: {
                                     Label("删除", systemImage: "trash")
                                 }
+                                Button {
+                                    CertExport.share(c)
+                                } label: {
+                                    Label("导出", systemImage: "square.and.arrow.up")
+                                }
+                                .tint(.blue)
                             }
                     }
                 }

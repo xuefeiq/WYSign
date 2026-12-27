@@ -428,6 +428,8 @@ struct SignedDetailView: View {
                     DetailRow(key: "文件名", value: record.ipaFileName, monospaced: true)
                     DetailRow(key: "大小", value: fileSizeText)
                 }
+
+                BariStoreDetailSection(record: record, ipaURL: ipaURL)
             }
             .navigationTitle("签名详情")
             .navigationBarTitleDisplayMode(.inline)
