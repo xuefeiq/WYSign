@@ -155,8 +155,7 @@ enum RSASigner {
 
     private static func status(from error: Unmanaged<CFError>?) -> OSStatus {
         guard let error else { return -1 }
-        let nsError = error.takeRetainedValue() as NSError
-        return OSStatus(nsError.code)
+        return OSStatus(CFErrorGetCode(error.takeRetainedValue()))
     }
 
     private static func pem(_ der: Data, header: String) -> String {
