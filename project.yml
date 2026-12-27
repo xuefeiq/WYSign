@@ -45,9 +45,6 @@ targets:
           - "$(SRCROOT)/Vendor/openssl/include"
         LIBRARY_SEARCH_PATHS:
           - "$(SRCROOT)/Vendor"
-          - "$(SRCROOT)/Vendor/openssl/include"
-        LIBRARY_SEARCH_PATHS:
-          - "$(SRCROOT)/Vendor"
           - "$(SRCROOT)/Vendor/openssl/lib"
       configs:
         Debug:
@@ -83,7 +80,6 @@ targets:
           NSAllowsLocalNetworking: true
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
-        # 允许打开系统安装、BariStore/a-Shell、LiveContainer 与快捷指令
         LSApplicationQueriesSchemes:
           - itms-services
           - itms-apps

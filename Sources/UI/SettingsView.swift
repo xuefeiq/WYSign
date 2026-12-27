@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// 底部第 4 个 Tab：设置。
-/// 全局导入、公网安装 / 缓存管理二级入口、关于与安装帮助；
+/// 全局导入、公网安装 / 缓存管理 / 续签助手二级入口、关于与安装帮助；
 /// 证书管理已独立为底部「证书」Tab，不在此重复展示。
 struct SettingsView: View {
     @EnvironmentObject var state: AppState
@@ -67,10 +67,24 @@ struct SettingsView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
+
+                    NavigationLink {
+                        RenewHelperView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            SettingsIcon(system: "arrow.triangle.2.circlepath",
+                                         tint: Color(red: 0.30, green: 0.68, blue: 0.45))
+                            Text("续签助手")
+                            Spacer(minLength: 8)
+                            Text("BariStore / 容器")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 } header: {
                     Text("分发与存储")
                 } footer: {
-                    Text("R2 密钥仅保存在本机钥匙串；缓存可在「缓存管理」内清理，不影响已签名成品与证书。")
+                    Text("R2 密钥仅保存在本机钥匙串；缓存可在「缓存管理」内清理，不影响已签名成品与证书；免费账号 7 天续签见「续签助手」。")
                 }
 
                 Section("关于") {
@@ -83,7 +97,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("签名后怎么安装？")
                             .font(.subheadline.weight(.semibold))
-                        Text("1. 在「公网安装」里配置 Cloudflare R2 后，签名完成可自动上传并唤起系统安装，也可在「已签名」页点成品，在气泡菜单选「安装」；\n2. 未配置 R2 时，可在「已签名」页点成品选「分享」，存到「文件」/ AirDrop，再用电脑端工具安装；\n3. 直接访问 127.0.0.1 的本地链接由系统安装守护进程发起、无法回到本 App，已验证不可用。")
+                        Text("1. 在「公网安装」里配置 Cloudflare R2 后，签名完成可自动上传并唤起系统安装，也可在「已签名」页点成品，在气泡菜单选「安装」；\n2. 未配置 R2 时，可在「已签名」页点成品选「分享」，存到「文件」/ AirDrop，再用电脑端工具安装；\n3. 免费 Apple ID 包可在「续签助手」里走 BariStore / LiveContainer 续签；直接访问 127.0.0.1 的本地链接由系统安装守护进程发起、无法回到本 App，已验证不可用。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
