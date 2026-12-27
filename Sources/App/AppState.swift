@@ -192,6 +192,83 @@ final class AppState: ObservableObject, @unchecked Sendable {
         }
     }
 
+    /// 批量签名：串行处理多个 IPA，共用同一张证书；单个失败不影响后续，
+    /// 进度映射为整体进度（第 n/总数 + 当前引擎阶段）。
+    @discardableResult
+    func signBatch(urls: [URL], cert: CertBundle) async -> BatchSignResult {
+        guard !urls.isEmpty else {
+            return BatchSignResult(successCount: 0, failures: [])
+        }
+
+        busy = true
+        errorMessage = nil
+        progress = 0
+        statusText = "准备批量签名…"
+
+        // 进后台前取成局部常量（与单包 sign 相同的并发隔离处理）。
+        let engine = signEngine!
+        let store = signedStore!
+        let certDir = certStore.directory(for: cert)
+        let total = urls.count
+
+        let result = await Task.detached(priority: .userInitiated) { () -> BatchSignResult in
+            var success = 0
+            var failures: [String] = []
+
+            for (index, ipa) in urls.enumerated() {
+                let name = ipa.deletingPathExtension().lastPathComponent
+
+                await MainActor.run {
+                    self.progress = Double(index) / Double(total)
+                    self.statusText = "批量签名 \(index + 1)/\(total)：\(name)"
+                }
+
+                let localIPA = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("batch-\(UUID().uuidString).ipa")
+
+                do {
+                    try Data(contentsOf: ipa).write(to: localIPA)
+
+                    let signResult = try engine.sign(
+                        ipa: localIPA,
+                        cert: cert,
+                        certDir: certDir,
+                        bundleIDOverride: nil,
+                        displayName: nil
+                    ) { text, p in
+                        Task { @MainActor in
+                            let base = Double(index) / Double(total)
+                            let span = 1.0 / Double(total)
+                            self.progress = min(1.0, base + span * p)
+                            self.statusText = "(\(index + 1)/\(total)) \(text)"
+                        }
+                    }
+
+                    _ = try store.adopt(
+                        ipa: signResult.ipaURL,
+                        title: signResult.displayName,
+                        bundleID: signResult.bundleID,
+                        version: signResult.version,
+                        certAlias: cert.alias
+                    )
+                    success += 1
+                } catch {
+                    failures.append("\(name)：\(error.localizedDescription)")
+                }
+
+                try? FileManager.default.removeItem(at: localIPA)
+            }
+
+            return BatchSignResult(successCount: success, failures: failures)
+        }.value
+
+        busy = false
+        progress = 1
+        statusText = ""
+        reload()
+        return result
+    }
+
     // MARK: 安装
 
     /// 旧的本地回环安装链接（已验证不可用：itms 由系统 installd 发起，
@@ -394,7 +471,7 @@ final class AppState: ObservableObject, @unchecked Sendable {
 
         let tmp = fm.temporaryDirectory
         if let items = try? fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey]) {
-            for u in items where u.lastPathComponent.hasPrefix("import-") || u.lastPathComponent.hasPrefix("input-") {
+            for u in items where u.lastPathComponent.hasPrefix("import-") || u.lastPathComponent.hasPrefix("input-") || u.lastPathComponent.hasPrefix("batch-") {
                 if (try? u.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
                     if let en = fm.enumerator(at: u, includingPropertiesForKeys: [.fileSizeKey]) {
                         for case let f as URL in en {
@@ -416,7 +493,7 @@ final class AppState: ObservableObject, @unchecked Sendable {
         }
         let tmp = fm.temporaryDirectory
         if let items = try? fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil) {
-            for u in items where u.lastPathComponent.hasPrefix("import-") || u.lastPathComponent.hasPrefix("input-") {
+            for u in items where u.lastPathComponent.hasPrefix("import-") || u.lastPathComponent.hasPrefix("input-") || u.lastPathComponent.hasPrefix("batch-") {
                 try? fm.removeItem(at: u)
             }
         }
