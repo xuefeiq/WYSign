@@ -11,6 +11,10 @@ struct SignedListView: View {
     @State private var selectedIDs = Set<UUID>()
     @State private var confirmDelete = false
 
+    // 行操作气泡 / 详情
+    @State private var activeMenuID: String?
+    @State private var detail: SignedRecord?
+
     private var allSelected: Bool {
         !state.signed.isEmpty && state.signed.allSatisfy { selectedIDs.contains($0.id) }
     }
@@ -49,10 +53,14 @@ struct SignedListView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
+            .sheet(item: $detail) { rec in
+                SignedDetailView(record: rec, ipaURL: state.signedIPAURL(rec))
+            }
         }
         .overlay(alignment: .bottomTrailing) {
             if !selectionMode && !state.signed.isEmpty {
                 SelectEntryButton(title: "选择") {
+                    activeMenuID = nil
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
                         selectionMode = true
                     }
@@ -90,6 +98,39 @@ struct SignedListView: View {
             }
         }
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: selectionMode)
+        // 行操作气泡
+        .overlayPreferenceValue(RowAnchorKey.self) { anchors in
+            GeometryReader { proxy in
+                if let id = activeMenuID,
+                   let anchor = anchors[id],
+                   let rec = state.signed.first(where: { $0.id.uuidString == id }) {
+                    RowActionBubble(
+                        title: rec.title,
+                        actions: [
+                            BubbleAction(title: "安装") {
+                                activeMenuID = nil
+                                Task { await state.publishAndInstall(rec) }
+                            },
+                            BubbleAction(title: "详情") {
+                                activeMenuID = nil
+                                detail = rec
+                            },
+                            BubbleAction(title: "分享") {
+                                activeMenuID = nil
+                                share(rec)
+                            },
+                            BubbleAction(title: "删除", destructive: true) {
+                                activeMenuID = nil
+                                state.deleteSigned(rec)
+                            }
+                        ],
+                        anchor: proxy[anchor],
+                        containerSize: proxy.size,
+                        onDismiss: { activeMenuID = nil }
+                    )
+                }
+            }
+        }
         .sheet(isPresented: Binding(
             get: { shareURLs != nil },
             set: { if !$0 { shareURLs = nil } }
@@ -106,6 +147,10 @@ struct SignedListView: View {
             Button("删除 \(selectedIDs.count) 项", role: .destructive) { deleteSelected() }
             Button("取消", role: .cancel) {}
         }
+        .onChange(of: selectionMode) { selecting in
+            if selecting { activeMenuID = nil }
+        }
+        .onDisappear { activeMenuID = nil }
     }
 
     // MARK: - 标题（数量在右，仅有成品时显示；按中文字形中线对齐）
@@ -171,30 +216,40 @@ struct SignedListView: View {
             }
             .buttonStyle(.plain)
         } else {
-            SignedRow(record: rec, ipaURL: state.signedIPAURL(rec))
-                .contentShape(Rectangle())
-                .onTapGesture { share(rec) }
-                .swipeActions(edge: .trailing) {
-                    Button(role: .destructive) {
-                        state.deleteSigned(rec)
-                    } label: {
-                        Label("删除", systemImage: "trash")
-                    }
-                    Button {
-                        share(rec)
-                    } label: {
-                        Label("分享", systemImage: "square.and.arrow.up")
-                    }
-                    .tint(.blue)
-                    if r2.isConfigured {
-                        Button {
-                            Task { await state.publishAndInstall(rec) }
-                        } label: {
-                            Label("在线安装", systemImage: "icloud.and.arrow.down")
-                        }
-                        .tint(.green)
-                    }
+            Button {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                    activeMenuID = rec.id.uuidString
                 }
+            } label: {
+                SignedRow(record: rec,
+                          ipaURL: state.signedIPAURL(rec),
+                          showsTrailingShare: false)
+            }
+            .buttonStyle(.plain)
+            .anchorPreference(key: RowAnchorKey.self, value: .bounds) { anchor in
+                [rec.id.uuidString: anchor]
+            }
+            .swipeActions(edge: .trailing) {
+                Button(role: .destructive) {
+                    state.deleteSigned(rec)
+                } label: {
+                    Label("删除", systemImage: "trash")
+                }
+                Button {
+                    share(rec)
+                } label: {
+                    Label("分享", systemImage: "square.and.arrow.up")
+                }
+                .tint(.blue)
+                if r2.isConfigured {
+                    Button {
+                        Task { await state.publishAndInstall(rec) }
+                    } label: {
+                        Label("在线安装", systemImage: "icloud.and.arrow.down")
+                    }
+                    .tint(.green)
+                }
+            }
         }
     }
 
@@ -287,6 +342,79 @@ struct SignedRow: View {
                 }
                 .font(.caption2).foregroundStyle(.secondary)
             }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+// MARK: - 成品详情
+
+struct SignedDetailView: View {
+    let record: SignedRecord
+    let ipaURL: URL
+
+    @Environment(\.dismiss) private var dismiss
+
+    private static let dateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return f
+    }()
+
+    private var fileSizeText: String {
+        guard let size = try? ipaURL.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
+            return "—"
+        }
+        return ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("应用") {
+                    DetailRow(key: "名称", value: record.title)
+                    DetailRow(key: "版本", value: record.version.isEmpty ? "—" : record.version)
+                    DetailRow(key: "Bundle ID", value: record.bundleID, monospaced: true)
+                }
+                Section("签名") {
+                    DetailRow(key: "证书", value: record.certAlias)
+                    DetailRow(key: "签名时间",
+                              value: Self.dateFormatter.string(from: record.signedAt))
+                    DetailRow(key: "时间提示", value: record.expireHint)
+                }
+                Section("文件") {
+                    DetailRow(key: "文件名", value: record.ipaFileName, monospaced: true)
+                    DetailRow(key: "大小", value: fileSizeText)
+                }
+            }
+            .navigationTitle("签名详情")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+private struct DetailRow: View {
+    let key: String
+    let value: String
+    var monospaced: Bool = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text(key)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(width: 72, alignment: .leading)
+            Spacer(minLength: 8)
+            Text(value.isEmpty ? "—" : value)
+                .font(monospaced ? .caption : .subheadline)
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.trailing)
+                .textSelection(.enabled)
         }
         .padding(.vertical, 2)
     }
