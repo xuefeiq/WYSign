@@ -39,7 +39,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Section("分发与存储") {
+                Section {
                     NavigationLink {
                         R2SettingsScreen()
                     } label: {
@@ -67,6 +67,8 @@ struct SettingsView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
+                } header: {
+                    Text("分发与存储")
                 } footer: {
                     Text("R2 密钥仅保存在本机钥匙串；缓存可在「缓存管理」内清理，不影响已签名成品与证书。")
                 }

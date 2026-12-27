@@ -27,7 +27,7 @@ struct R2SettingsScreen: View {
                     .keyboardType(.URL)
             }
 
-            Section("访问密钥") {
+            Section {
                 TextField("Access Key ID", text: $ak)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -37,6 +37,8 @@ struct R2SettingsScreen: View {
                 )
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
+            } header: {
+                Text("访问密钥")
             } footer: {
                 Text("Access Key / Secret Key 仅保存在本机钥匙串。在 Cloudflare R2「管理 API 令牌」创建，权限选「对象读和写」并限定到本桶；密钥可随时在后台吊销。")
             }
