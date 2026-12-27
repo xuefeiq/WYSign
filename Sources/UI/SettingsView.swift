@@ -1,21 +1,24 @@
 import SwiftUI
 
 /// 底部第 4 个 Tab：设置。
-/// 只保留全局导入、公网安装入口、缓存、关于与安装帮助；
-/// 证书管理已独立为底部「证书」Tab，不再在此重复展示。
+/// 全局导入、公网安装 / 缓存管理二级入口、关于与安装帮助；
+/// 证书管理已独立为底部「证书」Tab，不在此重复展示。
 struct SettingsView: View {
     @EnvironmentObject var state: AppState
     @ObservedObject private var r2 = R2ConfigStore.shared
 
     @State private var importing = false
-    @State private var cacheBytes: Int64 = 0
-    @State private var showClearDone = false
+    @State private var diskFree: Int64 = 0
 
     private var versionText: String {
         let info = Bundle.main.infoDictionary
         let short = info?["CFBundleShortVersionString"] as? String ?? "0.1.0"
         let build = info?["CFBundleVersion"] as? String ?? "1"
         return "\(short) (\(build))"
+    }
+
+    private var freeText: String {
+        ByteCountFormatter.string(fromByteCount: diskFree, countStyle: .file)
     }
 
     var body: some View {
@@ -36,19 +39,13 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Section("分发") {
+                Section("分发与存储") {
                     NavigationLink {
                         R2SettingsScreen()
                     } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: "icloud.and.arrow.up.fill")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: 28, height: 28)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(Color.blue)
-                                )
+                            SettingsIcon(system: "icloud.and.arrow.up.fill",
+                                         tint: Color(red: 0.20, green: 0.55, blue: 0.95))
                             Text("公网安装")
                             Spacer(minLength: 8)
                             Text(r2.isConfigured ? "已配置" : "未配置")
@@ -56,20 +53,22 @@ struct SettingsView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                } footer: {
-                    Text("配置你自己的 Cloudflare R2 后，签名成品可上传并通过 HTTPS 一键安装；密钥仅保存在本机钥匙串。")
-                }
 
-                Section("存储") {
-                    LabeledContent("签名临时缓存", value: ByteCountFormatter.string(fromByteCount: cacheBytes, countStyle: .file))
-                    Button(role: .destructive) {
-                        state.clearCaches()
-                        refreshCacheSize()
-                        showClearDone = true
+                    NavigationLink {
+                        CacheSettingsScreen()
                     } label: {
-                        Label("清理临时缓存", systemImage: "trash")
+                        HStack(spacing: 12) {
+                            SettingsIcon(system: "internaldrive.fill",
+                                         tint: Color(red: 0.95, green: 0.62, blue: 0.22))
+                            Text("缓存管理")
+                            Spacer(minLength: 8)
+                            Text("剩余 \(freeText)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
-                    .disabled(state.busy)
+                } footer: {
+                    Text("R2 密钥仅保存在本机钥匙串；缓存可在「缓存管理」内清理，不影响已签名成品与证书。")
                 }
 
                 Section("关于") {
@@ -108,17 +107,8 @@ struct SettingsView: View {
                 WYPageHeader("设置")
             }
             .toolbar(.hidden, for: .navigationBar)
-            .onAppear { refreshCacheSize() }
-            .alert("已清理", isPresented: $showClearDone) {
-                Button("好", role: .cancel) {}
-            } message: {
-                Text("签名临时文件已清理，不影响已签名成品和证书。")
-            }
+            .onAppear { diskFree = StorageInfo.freeBytes() }
         }
-    }
-
-    private func refreshCacheSize() {
-        cacheBytes = state.cacheSize()
     }
 
     private func importFile() {
@@ -134,5 +124,123 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+}
+
+/// 设置主界面统一的彩色圆角小图标。
+private struct SettingsIcon: View {
+    let system: String
+    let tint: Color
+
+    var body: some View {
+        Image(systemName: system)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 28, height: 28)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(tint)
+            )
+    }
+}
+
+// MARK: - 缓存管理二级页
+
+struct CacheSettingsScreen: View {
+    @EnvironmentObject var state: AppState
+
+    @State private var signCache: Int64 = 0
+    @State private var iconCache: Int64 = 0
+    @State private var freeBytes: Int64 = 0
+    @State private var showClearDone = false
+
+    private var totalCache: Int64 { signCache + iconCache }
+
+    var body: some View {
+        Form {
+            Section("空间占用") {
+                LabeledContent("签名临时缓存", value: format(signCache))
+                LabeledContent("图标缓存", value: format(iconCache))
+                LabeledContent("缓存合计", value: format(totalCache))
+                LabeledContent("设备剩余空间", value: format(freeBytes))
+            }
+
+            Section {
+                Button(role: .destructive) {
+                    clearAll()
+                } label: {
+                    Label("清除缓存", systemImage: "trash")
+                }
+                .disabled(state.busy || totalCache == 0)
+            } footer: {
+                Text("只清理可重新生成的签名临时文件与应用图标缓存，不会删除已签名成品、导入的 IPA 原包和证书。")
+            }
+        }
+        .navigationTitle("缓存管理")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .onAppear { refresh() }
+        .alert("缓存已清理", isPresented: $showClearDone) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text("签名临时文件与图标缓存已清除，已签名成品和证书不受影响。")
+        }
+    }
+
+    private func format(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    private func refresh() {
+        signCache = state.cacheSize()
+        iconCache = StorageInfo.iconCacheBytes()
+        freeBytes = StorageInfo.freeBytes()
+    }
+
+    private func clearAll() {
+        state.clearCaches()
+        StorageInfo.removeIconCache()
+        refresh()
+        showClearDone = true
+    }
+}
+
+// MARK: - 磁盘 / 缓存目录统计
+
+enum StorageInfo {
+    /// 当前沙盒所在卷的可用容量（iOS 上近似整机剩余空间）。
+    static func freeBytes() -> Int64 {
+        let home = NSHomeDirectory()
+        guard let attrs = try? FileManager.default.attributesOfFileSystem(forPath: home),
+              let free = attrs[.systemFreeSize] as? NSNumber else { return 0 }
+        return free.int64Value
+    }
+
+    static func iconCacheURL() -> URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("WYIcons", isDirectory: true)
+    }
+
+    static func iconCacheBytes() -> Int64 {
+        directorySize(iconCacheURL())
+    }
+
+    static func removeIconCache() {
+        try? FileManager.default.removeItem(at: iconCacheURL())
+    }
+
+    static func directorySize(_ url: URL) -> Int64 {
+        guard let enumerator = FileManager.default.enumerator(
+            at: url,
+            includingPropertiesForKeys: [.fileSizeKey],
+            options: []
+        ) else { return 0 }
+        var total: Int64 = 0
+        for case let fileURL as URL in enumerator {
+            if let size = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                total += Int64(size)
+            }
+        }
+        return total
     }
 }
