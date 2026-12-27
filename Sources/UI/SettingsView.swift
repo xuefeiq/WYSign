@@ -87,6 +87,26 @@ struct SettingsView: View {
                     Text("R2 密钥仅保存在本机钥匙串；缓存可在「缓存管理」内清理，不影响已签名成品与证书；免费账号 7 天续签见「续签助手」。")
                 }
 
+                Section {
+                    NavigationLink {
+                        UDIDFetchView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            SettingsIcon(system: "iphone",
+                                         tint: Color(red: 0.36, green: 0.45, blue: 0.62))
+                            Text("本机 UDID")
+                            Spacer(minLength: 8)
+                            Text("Apple ID 自签")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } header: {
+                    Text("设备与账号")
+                } footer: {
+                    Text("通过一次性描述文件回调采集本机 UDID，仅用于免费 Apple ID 签名；采集服务可使用 deploy/udid-worker 自建。")
+                }
+
                 Section("关于") {
                     LabeledContent("版本", value: versionText)
                     LabeledContent("Bundle ID", value: "com.wysign.app")

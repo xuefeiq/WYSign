@@ -123,23 +123,4 @@ struct AppleDeveloperAPI {
     }
 }
 
-enum RSASigner {
-    struct KeyPair { var privateKeyPEM: String; var publicKeyPEM: String }
-
-    static func generateKeyPair() throws -> KeyPair {
-        throw CertError.notImplemented("RSA 密钥生成")
-    }
-
-    static func makeCSR(keyPair: KeyPair, commonName: String) throws -> String {
-        _ = keyPair
-        _ = commonName
-        throw CertError.notImplemented("生成 CSR")
-    }
-
-    static func packageP12(keyPair: KeyPair, certificateDER: Data, password: String) throws -> Data {
-        _ = keyPair
-        _ = certificateDER
-        _ = password
-        throw CertError.notImplemented("合成 p12")
-    }
-}
+// RSASigner（RSA 密钥 / CSR / P12）的真实实现见 AppleCrypto.swift。

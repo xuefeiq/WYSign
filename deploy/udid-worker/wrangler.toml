@@ -1,0 +1,10 @@
+name = "wysign-udid"
+main = "worker.js"
+compatibility_date = "2026-12-28"
+
+# 部署前先创建 KV：
+#   wrangler kv namespace create UDID_KV
+# 然后把下面的 id 替换为命令输出的真实 namespace id（preview_id 可留空或同 id）。
+[[kv_namespaces]]
+binding = "UDID_KV"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
