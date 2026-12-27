@@ -280,6 +280,8 @@ struct LibraryView: View {
                 }
             } label: {
                 LibraryRow(item: item)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .anchorPreference(key: RowAnchorKey.self, value: .bounds) { anchor in
