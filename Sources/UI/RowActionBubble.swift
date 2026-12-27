@@ -151,8 +151,11 @@ struct RowActionBubble: View {
     // MARK: - 定位计算
 
     private var bubbleMinX: CGFloat {
-        min(max(anchor.midX - width / 2, edge),
-            max(edge, containerSize.width - width - edge))
+        // 卡片始终相对屏幕水平居中；小三角再按被点行的实际位置偏移，
+        // 避免行内容未撑满时把整卡带到屏幕一侧。
+        let centered = (containerSize.width - width) / 2
+        let maxX = max(edge, containerSize.width - width - edge)
+        return min(max(edge, centered), maxX)
     }
 
     private func clampArrow(_ x: CGFloat) -> CGFloat {
