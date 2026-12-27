@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// 底部第 1 个 Tab：资源（收件箱里的 IPA）。
-/// 点 IPA 进入签名配置页；支持导入、分享、删除。
+/// 点 IPA 进入签名配置页；支持导入、搜索、多选批量分享/删除。
 struct LibraryView: View {
     @EnvironmentObject var state: AppState
 
@@ -9,7 +9,12 @@ struct LibraryView: View {
     @State private var path = NavigationPath()
     @State private var searchText = ""
     @State private var importing = false
-    @State private var shareURL: URL?
+    @State private var shareURLs: [URL]?
+
+    // 多选
+    @State private var selectionMode = false
+    @State private var selectedIDs = Set<String>()
+    @State private var confirmDelete = false
 
     private var filtered: [IPALibraryItem] {
         let q = searchText.trimmingCharacters(in: .whitespaces)
@@ -21,6 +26,14 @@ struct LibraryView: View {
         }
     }
 
+    private var allFilteredSelected: Bool {
+        !filtered.isEmpty && filtered.allSatisfy { selectedIDs.contains($0.id) }
+    }
+
+    private var selectedURLs: [URL] {
+        items.filter { selectedIDs.contains($0.id) }.map(\.url)
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
             List {
@@ -28,22 +41,7 @@ struct LibraryView: View {
                     emptySection
                 } else {
                     ForEach(filtered) { item in
-                        NavigationLink(value: item.url) {
-                            LibraryRow(item: item)
-                        }
-                        .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) {
-                                delete(item)
-                            } label: {
-                                Label("删除", systemImage: "trash")
-                            }
-                            Button {
-                                shareURL = item.url
-                            } label: {
-                                Label("分享", systemImage: "square.and.arrow.up")
-                            }
-                            .tint(.blue)
-                        }
+                        row(for: item)
                     }
                 }
             }
@@ -51,16 +49,18 @@ struct LibraryView: View {
             .searchable(text: $searchText, prompt: "搜索 App / Bundle ID")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        importFile()
-                    } label: {
-                        if importing {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Label("导入", systemImage: "plus")
+                    if !selectionMode {
+                        Button {
+                            importFile()
+                        } label: {
+                            if importing {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Label("导入", systemImage: "plus")
+                            }
                         }
+                        .disabled(importing)
                     }
-                    .disabled(importing)
                 }
             }
             .navigationDestination(for: URL.self) { url in
@@ -71,11 +71,43 @@ struct LibraryView: View {
                 reload()
             }
         }
+        .overlay(alignment: .bottomTrailing) {
+            if !selectionMode && !items.isEmpty {
+                SelectEntryButton(title: "选择") {
+                    withAnimation(.easeInOut(duration: 0.15)) { selectionMode = true }
+                }
+                .padding(.trailing, 20)
+                .padding(.bottom, 12)
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if selectionMode {
+                BatchActionBar(
+                    allSelected: allFilteredSelected,
+                    count: selectedIDs.count,
+                    onToggleAll: toggleSelectAll,
+                    onShare: { shareURLs = selectedURLs },
+                    onDelete: { confirmDelete = true },
+                    onFinish: exitSelection
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .toolbar(selectionMode ? .hidden : .visible, for: .tabBar)
+        .animation(.easeInOut(duration: 0.15), value: selectionMode)
         .sheet(isPresented: Binding(
-            get: { shareURL != nil },
-            set: { if !$0 { shareURL = nil } }
+            get: { shareURLs != nil },
+            set: { if !$0 { shareURLs = nil } }
         )) {
-            if let url = shareURL { ShareSheet(urls: [url]) }
+            if let urls = shareURLs { ShareSheet(urls: urls) }
+        }
+        .confirmationDialog(
+            "确认删除选中的 \(selectedIDs.count) 个 IPA？",
+            isPresented: $confirmDelete,
+            titleVisibility: .visible
+        ) {
+            Button("删除 \(selectedIDs.count) 项", role: .destructive) { deleteSelected() }
+            Button("取消", role: .cancel) {}
         }
         .onChange(of: state.pickedIPA) { url in
             // 从微信/文件 App 用「用其他应用打开」导入后，直接进签名配置页
@@ -83,6 +115,38 @@ struct LibraryView: View {
             reload()
             path.append(url)
             state.pickedIPA = nil
+        }
+    }
+
+    @ViewBuilder
+    private func row(for item: IPALibraryItem) -> some View {
+        if selectionMode {
+            Button {
+                toggle(item.id)
+            } label: {
+                HStack(spacing: 12) {
+                    SelectionCheck(selected: selectedIDs.contains(item.id))
+                    LibraryRow(item: item)
+                }
+            }
+            .buttonStyle(.plain)
+        } else {
+            NavigationLink(value: item.url) {
+                LibraryRow(item: item)
+            }
+            .swipeActions(edge: .trailing) {
+                Button(role: .destructive) {
+                    delete(item)
+                } label: {
+                    Label("删除", systemImage: "trash")
+                }
+                Button {
+                    shareURLs = [item.url]
+                } label: {
+                    Label("分享", systemImage: "square.and.arrow.up")
+                }
+                .tint(.blue)
+            }
         }
     }
 
@@ -112,6 +176,30 @@ struct LibraryView: View {
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(.vertical, 30)
         }
+    }
+
+    private func toggle(_ id: String) {
+        if selectedIDs.contains(id) { selectedIDs.remove(id) }
+        else { selectedIDs.insert(id) }
+    }
+
+    private func toggleSelectAll() {
+        if allFilteredSelected {
+            filtered.forEach { selectedIDs.remove($0.id) }
+        } else {
+            filtered.forEach { selectedIDs.insert($0.id) }
+        }
+    }
+
+    private func exitSelection() {
+        selectionMode = false
+        selectedIDs.removeAll()
+    }
+
+    private func deleteSelected() {
+        selectedURLs.forEach { try? FileManager.default.removeItem(at: $0) }
+        exitSelection()
+        reload()
     }
 
     private func reload() {
