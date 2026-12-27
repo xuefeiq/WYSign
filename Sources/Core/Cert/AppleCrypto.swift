@@ -3,17 +3,16 @@ import Security
 
 /// Apple ID 自签通道所需的本机密码学原语。
 ///
-/// 纯 Security.framework 实现：RSA-2048 密钥、PKCS#10 CSR、PKCS#12 打包，
-/// 不依赖 OpenSSL / zsign，因此不需要改动 CI 的链接配置。
-/// 私钥仅在生成与打包 p12 期间短暂进入钥匙串，并在导出后立即删除。
+/// - 密钥生成与 CSR 签名用 iOS 系统 `Security.framework`；
+/// - PKCS#12 打包因 iOS 无 `SecItemExport`，走 `WYP12Packer`（工程内 OpenSSL）。
+/// 私钥仅在内存中处理，不写入系统钥匙串。
 enum AppleCryptoError: LocalizedError {
     case keyGeneration(OSStatus)
     case externalRepresentation(OSStatus)
     case keyImport(OSStatus)
-    case identityNotFound(OSStatus)
-    case p12Export(OSStatus)
     case invalidPEM
     case invalidCertificate
+    case p12PackFailed
     case csrSign(Error)
 
     var errorDescription: String? {
@@ -23,15 +22,13 @@ enum AppleCryptoError: LocalizedError {
         case .externalRepresentation(let s):
             return "密钥导出失败（OSStatus \(s)）"
         case .keyImport(let s):
-            return "私钥导入钥匙串失败（OSStatus \(s)）"
-        case .identityNotFound(let s):
-            return "未找到可导出的签名身份（OSStatus \(s)）"
-        case .p12Export(let s):
-            return "PKCS#12 打包失败（OSStatus \(s)）"
+            return "私钥重建失败（OSStatus \(s)）"
         case .invalidPEM:
             return "密钥 PEM 数据无效"
         case .invalidCertificate:
             return "苹果返回的证书 DER 无效"
+        case .p12PackFailed:
+            return "PKCS#12 打包失败（OpenSSL）"
         case .csrSign(let e):
             return "CSR 签名失败：\(e.localizedDescription)"
         }
@@ -43,8 +40,6 @@ enum RSASigner {
         var privateKeyPEM: String
         var publicKeyPEM: String
     }
-
-    private static let keyTag = "com.wysign.app.appleid.rsakey"
 
     // MARK: - 密钥对
 
@@ -58,13 +53,11 @@ enum RSASigner {
             ]
         ]
         guard let privateKey = SecKeyCreateRandomKey(attrs as CFDictionary, &error) else {
-            let status = (error?.takeRetainedValue() as NSError?)?.code ?? -1
-            throw AppleCryptoError.keyGeneration(OSStatus(status))
+            throw AppleCryptoError.keyGeneration(Self.status(from: error))
         }
 
         guard let privDER = SecKeyCopyExternalRepresentation(privateKey, &error) as Data? else {
-            let status = (error?.takeRetainedValue() as NSError?)?.code ?? -1
-            throw AppleCryptoError.externalRepresentation(OSStatus(status))
+            throw AppleCryptoError.externalRepresentation(Self.status(from: error))
         }
 
         var publicPEM = ""
@@ -86,22 +79,20 @@ enum RSASigner {
             throw AppleCryptoError.invalidPEM
         }
 
-        var importError: Unmanaged<CFError>?
+        var error: Unmanaged<CFError>?
         let keyAttrs: [String: Any] = [
             kSecAttrKeyType as String: kSecAttrKeyTypeRSA,
             kSecAttrKeyClass as String: kSecAttrKeyClassPrivate
         ]
         guard let privateKey = SecKeyCreateWithData(
-            privDER as CFData, keyAttrs as CFDictionary, &importError
+            privDER as CFData, keyAttrs as CFDictionary, &error
         ) else {
-            let status = (importError?.takeRetainedValue() as NSError?)?.code ?? -1
-            throw AppleCryptoError.keyImport(OSStatus(status))
+            throw AppleCryptoError.keyImport(Self.status(from: error))
         }
 
         guard let publicKey = SecKeyCopyPublicKey(privateKey),
-              let pubDER = SecKeyCopyExternalRepresentation(publicKey, &importError) as Data? else {
-            let status = (importError?.takeRetainedValue() as NSError?)?.code ?? -1
-            throw AppleCryptoError.externalRepresentation(OSStatus(status))
+              let pubDER = SecKeyCopyExternalRepresentation(publicKey, &error) as Data? else {
+            throw AppleCryptoError.externalRepresentation(Self.status(from: error))
         }
 
         // Name: SEQUENCE { SET { SEQUENCE { OID(CN), UTF8String(commonName) } } }
@@ -111,7 +102,7 @@ enum RSASigner {
         let subject = DER.sequence(DER.set(cn))
 
         // AlgorithmIdentifier: rsaEncryption + NULL
-        let rsaAlg = DER.sequence(DER.oid("1.2.840.113549.1.1.1") + DER.null)
+        let rsaAlg = DER.sequence(DER.oid("1.2.840.113549.1.1.1") + DER.null())
 
         // SubjectPublicKeyInfo
         let spki = DER.sequence(
@@ -129,16 +120,16 @@ enum RSASigner {
             privateKey,
             .rsaSignatureMessagePKCS1v15SHA256,
             certificationRequestInfo as CFData,
-            &importError
+            &error
         ) as Data? else {
-            if let e = importError?.takeRetainedValue() {
-                throw AppleCryptoError.csrSign(e)
+            if let cfError = error?.takeRetainedValue() {
+                throw AppleCryptoError.csrSign(cfError as Error)
             }
             throw AppleCryptoError.csrSign(NSError(domain: "WYSign", code: -1))
         }
 
         // signatureAlgorithm = sha256WithRSAEncryption
-        let sigAlg = DER.sequence(DER.oid("1.2.840.113549.1.1.11") + DER.null)
+        let sigAlg = DER.sequence(DER.oid("1.2.840.113549.1.1.11") + DER.null())
 
         let csr = DER.sequence(
             certificationRequestInfo + sigAlg + DER.bitString(signature)
@@ -148,86 +139,25 @@ enum RSASigner {
 
     // MARK: - P12
 
-    /// 把私钥与苹果下发的证书合成带密码的 PKCS#12。
-    /// 导入用固定 tag，导出后删除临时钥匙串项，避免反复申请堆积。
+    /// 用 OpenSSL 把私钥与苹果下发的证书合成带密码的 PKCS#12。
     static func packageP12(keyPair: KeyPair,
                            certificateDER: Data,
                            password: String) throws -> Data {
-        guard let keyDER = der(fromPEM: keyPair.privateKeyPEM) else {
-            throw AppleCryptoError.invalidPEM
-        }
-        guard let certificate = SecCertificateCreateWithData(nil, certificateDER as CFData) else {
-            throw AppleCryptoError.invalidCertificate
-        }
-
-        let tag = Data(keyTag.utf8)
-
-        // 清掉同 tag 的旧私钥
-        let deleteKeyQuery: [String: Any] = [
-            kSecClass as String: kSecClassKey,
-            kSecAttrApplicationTag as String: tag
-        ]
-        SecItemDelete(deleteKeyQuery as CFDictionary)
-
-        let addKey: [String: Any] = [
-            kSecClass as String: kSecClassKey,
-            kSecAttrKeyType as String: kSecAttrKeyTypeRSA,
-            kSecAttrKeyClass as String: kSecAttrKeyClassPrivate,
-            kSecAttrApplicationTag as String: tag,
-            kSecValueData as String: keyDER,
-            kSecAttrIsPermanent as String: true,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        ]
-        let keyStatus = SecItemAdd(addKey as CFDictionary, nil)
-        guard keyStatus == errSecSuccess || keyStatus == errSecDuplicateItem else {
-            throw AppleCryptoError.keyImport(keyStatus)
-        }
-
-        let addCert: [String: Any] = [
-            kSecClass as String: kSecClassCertificate,
-            kSecValueRef as String: certificate
-        ]
-        // 证书重复导入可忽略，查询身份时系统会匹配到已有项。
-        SecItemAdd(addCert as CFDictionary, nil)
-
-        let identityQuery: [String: Any] = [
-            kSecClass as String: kSecClassIdentity,
-            kSecAttrApplicationTag as String: tag,
-            kSecReturnRef as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
-        var identityRef: CFTypeRef?
-        let identityStatus = SecItemCopyMatching(identityQuery as CFDictionary, &identityRef)
-        guard identityStatus == errSecSuccess, let ref = identityRef else {
-            SecItemDelete(deleteKeyQuery as CFDictionary)
-            throw AppleCryptoError.identityNotFound(identityStatus)
-        }
-        let identity = ref as! SecIdentity
-
-        var exported: CFData?
-        let options: [String: Any] = [kSecImportExportPassphrase as String: password]
-        let exportStatus = SecItemExport(
-            identity,
-            .PKCS12,
-            [],
-            options as CFDictionary,
-            &exported
-        )
-
-        // 导出完成后清理临时私钥与本次证书引用。
-        SecItemDelete(deleteKeyQuery as CFDictionary)
-        SecItemDelete([
-            kSecClass as String: kSecClassCertificate,
-            kSecValueRef as String: certificate
-        ] as CFDictionary)
-
-        guard exportStatus == errSecSuccess, let p12 = exported as Data? else {
-            throw AppleCryptoError.p12Export(exportStatus)
+        guard let p12 = WYP12Packer.p12(withPrivateKeyPEM: keyPair.privateKeyPEM,
+                                        certificateDER: certificateDER,
+                                        password: password) else {
+            throw AppleCryptoError.p12PackFailed
         }
         return p12
     }
 
-    // MARK: - PEM 工具
+    // MARK: - 工具
+
+    private static func status(from error: Unmanaged<CFError>?) -> OSStatus {
+        guard let error else { return -1 }
+        let nsError = error.takeRetainedValue() as NSError
+        return OSStatus(nsError.code)
+    }
 
     private static func pem(_ der: Data, header: String) -> String {
         let b64 = der.base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed])

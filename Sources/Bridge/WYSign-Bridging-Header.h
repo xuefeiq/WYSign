@@ -7,3 +7,4 @@
 //
 
 #import "ZSignBridge.h"
+#import "WYP12Packer.h"
