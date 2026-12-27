@@ -7,7 +7,7 @@ struct SelectionCheck: View {
     var body: some View {
         ZStack {
             Circle()
-                .strokeBorder(selected ? Color.accentColor : Color(.tertiaryLabel), lineWidth: 1.5)
+                .strokeBorder(selected ? Color.accentColor : Color.accentColor, lineWidth: 1.6)
                 .background(
                     Circle().fill(selected ? Color.accentColor : Color.clear)
                 )
@@ -46,79 +46,57 @@ struct SelectEntryButton: View {
     }
 }
 
-/// 多选模式底部操作栏：全选 / 分享 / 删除 / 完成。
-struct BatchActionBar: View {
-    let allSelected: Bool
-    let count: Int
-    var shareEnabled: Bool = true
-    let onToggleAll: () -> Void
-    let onShare: () -> Void
-    let onDelete: () -> Void
-    let onFinish: () -> Void
-
-    var body: some View {
-        HStack(spacing: 20) {
-            item(
-                icon: allSelected ? "checkmark.circle.fill" : "circle",
-                title: allSelected ? "取消全选" : "全选",
-                enabled: true,
-                danger: false,
-                action: onToggleAll
-            )
-
-            Spacer(minLength: 0)
-
-            item(
-                icon: "square.and.arrow.up",
-                title: "分享",
-                enabled: count > 0 && shareEnabled,
-                danger: false,
-                action: onShare
-            )
-            item(
-                icon: "trash",
-                title: "删除",
-                enabled: count > 0,
-                danger: true,
-                action: onDelete
-            )
-
-            Button(action: onFinish) {
-                Text("完成")
-                    .font(.subheadline.weight(.bold))
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 9)
-                    .background(Capsule().fill(Color.accentColor))
-                    .foregroundStyle(.white)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 18)
-        .padding(.top, 10)
-        .padding(.bottom, 8)
-        .background(.bar)
+/// 底部悬浮胶囊操作条上的一个文字项。
+struct BatchBarItem: Identifiable {
+    enum Role {
+        case normal
+        case primary
+        case danger
     }
 
-    @ViewBuilder
-    private func item(icon: String,
-                      title: String,
-                      enabled: Bool,
-                      danger: Bool,
-                      action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 3) {
-                Image(systemName: icon)
-                    .font(.system(size: 19))
-                Text(title)
-                    .font(.caption2)
+    let id: String
+    let title: String
+    var role: Role = .normal
+    var enabled: Bool = true
+    let action: () -> Void
+}
+
+/// 对标全能签的悬浮圆角胶囊操作条：纯文字均分，浮在 TabBar 上方。
+struct FloatingBatchBar: View {
+    let items: [BatchBarItem]
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(items) { item in
+                Button(action: item.action) {
+                    Text(item.title)
+                        .font(.system(size: 16, weight: item.role == .primary ? .bold : .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 15)
+                        .foregroundStyle(color(for: item))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!item.enabled)
             }
-            .foregroundStyle(
-                enabled
-                    ? (danger ? Color.red : Color.accentColor)
-                    : Color(.tertiaryLabel)
-            )
         }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
+        .background(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(Color.primary.opacity(0.06), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.12), radius: 14, x: 0, y: 5)
+        .padding(.horizontal, 14)
+    }
+
+    private func color(for item: BatchBarItem) -> Color {
+        guard item.enabled else { return Color(.tertiaryLabel) }
+        switch item.role {
+        case .danger: return .red
+        case .normal, .primary: return .accentColor
+        }
     }
 }
