@@ -32,6 +32,9 @@ struct SignedListView: View {
                     }
                 }
             }
+            .safeAreaInset(edge: .bottom) {
+                Color.clear.frame(height: 64)
+            }
             .safeAreaInset(edge: .top, spacing: 0) {
                 titleBar
             }
@@ -50,27 +53,43 @@ struct SignedListView: View {
         .overlay(alignment: .bottomTrailing) {
             if !selectionMode && !state.signed.isEmpty {
                 SelectEntryButton(title: "选择") {
-                    withAnimation(.easeInOut(duration: 0.15)) { selectionMode = true }
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                        selectionMode = true
+                    }
                 }
-                .padding(.trailing, 20)
-                .padding(.bottom, 12)
+                .padding(.trailing, 18)
+                .padding(.bottom, 10)
+                .transition(.scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity))
             }
         }
-        .safeAreaInset(edge: .bottom) {
+        .overlay(alignment: .bottom) {
             if selectionMode {
-                BatchActionBar(
-                    allSelected: allSelected,
-                    count: selectedIDs.count,
-                    onToggleAll: toggleSelectAll,
-                    onShare: shareSelected,
-                    onDelete: { confirmDelete = true },
-                    onFinish: exitSelection
-                )
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                FloatingBatchBar(items: [
+                    BatchBarItem(
+                        id: "all",
+                        title: allSelected ? "取消全选" : "全选",
+                        action: toggleSelectAll
+                    ),
+                    BatchBarItem(
+                        id: "share",
+                        title: "分享",
+                        enabled: !selectedIDs.isEmpty,
+                        action: shareSelected
+                    ),
+                    BatchBarItem(
+                        id: "delete",
+                        title: "删除",
+                        role: .danger,
+                        enabled: !selectedIDs.isEmpty,
+                        action: { confirmDelete = true }
+                    ),
+                    BatchBarItem(id: "done", title: "完成", role: .primary, action: exitSelection)
+                ])
+                .padding(.bottom, 8)
+                .transition(.scale(scale: 0.82, anchor: .bottomTrailing).combined(with: .opacity))
             }
         }
-        .toolbar(selectionMode ? .hidden : .visible, for: .tabBar)
-        .animation(.easeInOut(duration: 0.15), value: selectionMode)
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: selectionMode)
         .sheet(isPresented: Binding(
             get: { shareURLs != nil },
             set: { if !$0 { shareURLs = nil } }
@@ -89,20 +108,32 @@ struct SignedListView: View {
         }
     }
 
-    // MARK: - 标题（数量在右，仅有成品时显示）
+    // MARK: - 标题（数量在右，仅有成品时显示；按中文字形中线对齐）
+
+    private let titleSize: CGFloat = 34
 
     private var titleBar: some View {
-        HStack(alignment: .center) {
+        HStack(alignment: .wyTitleCenter, spacing: 10) {
             Text("已签名")
-                .font(.system(size: 34, weight: .bold))
-            Spacer()
+                .font(.system(size: titleSize, weight: .bold))
+                .alignmentGuide(.wyTitleCenter) { d in
+                    // 中文粗体字形视觉中线约在基线上方 0.38em，
+                    // 比直接对齐行盒几何中心更准。
+                    d[.lastTextBaseline] - titleSize * 0.38
+                }
+
+            Spacer(minLength: 0)
+
             if !state.signed.isEmpty {
                 Text("\(state.signed.count)")
-                    .font(.subheadline.weight(.bold))
+                    .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 4)
+                    .frame(minWidth: 22, minHeight: 22)
+                    .padding(.horizontal, 7)
                     .background(Capsule().fill(Color(.secondarySystemFill)))
+                    .alignmentGuide(.wyTitleCenter) { d in
+                        d[VerticalAlignment.center]
+                    }
             }
         }
         .padding(.horizontal, 20)
@@ -133,7 +164,9 @@ struct SignedListView: View {
             } label: {
                 HStack(spacing: 12) {
                     SelectionCheck(selected: selectedIDs.contains(rec.id))
-                    SignedRow(record: rec, ipaURL: state.signedIPAURL(rec))
+                    SignedRow(record: rec,
+                              ipaURL: state.signedIPAURL(rec),
+                              showsTrailingShare: false)
                 }
             }
             .buttonStyle(.plain)
@@ -181,7 +214,9 @@ struct SignedListView: View {
     }
 
     private func exitSelection() {
-        selectionMode = false
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+            selectionMode = false
+        }
         selectedIDs.removeAll()
     }
 
@@ -214,6 +249,7 @@ struct SignedListView: View {
 struct SignedRow: View {
     let record: SignedRecord
     let ipaURL: URL
+    var showsTrailingShare: Bool = true
 
     private var initial: String {
         let name = record.title.trimmingCharacters(in: .whitespaces)
@@ -236,8 +272,10 @@ struct SignedRow: View {
                 HStack {
                     Text(record.title).font(.headline)
                     Spacer()
-                    Image(systemName: "square.and.arrow.up")
-                        .foregroundStyle(.tint)
+                    if showsTrailingShare {
+                        Image(systemName: "square.and.arrow.up")
+                            .foregroundStyle(.tint)
+                    }
                 }
                 Text(record.bundleID)
                     .font(.caption).foregroundStyle(.secondary)
@@ -252,4 +290,15 @@ struct SignedRow: View {
         }
         .padding(.vertical, 2)
     }
+}
+
+// 标题与右侧数量胶囊按视觉中线对齐用。
+private struct WYTitleCenterKey: AlignmentID {
+    static func defaultValue(in context: ViewDimensions) -> CGFloat {
+        context[VerticalAlignment.center]
+    }
+}
+
+extension VerticalAlignment {
+    static let wyTitleCenter = VerticalAlignment(WYTitleCenterKey.self)
 }

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// 底部第 1 个 Tab：资源（收件箱里的 IPA）。
-/// 点 IPA 进入签名配置页；支持导入、搜索、多选批量分享/删除。
+/// 点 IPA 进入签名配置页；支持导入、搜索、多选批量签名/分享/删除。
 struct LibraryView: View {
     @EnvironmentObject var state: AppState
 
@@ -15,6 +15,10 @@ struct LibraryView: View {
     @State private var selectionMode = false
     @State private var selectedIDs = Set<String>()
     @State private var confirmDelete = false
+
+    // 批量签名结果
+    @State private var showBatchDone = false
+    @State private var batchDoneCount = 0
 
     private var filtered: [IPALibraryItem] {
         let q = searchText.trimmingCharacters(in: .whitespaces)
@@ -45,6 +49,10 @@ struct LibraryView: View {
                     }
                 }
             }
+            // 给悬浮操作条预留空间，避免挡住最后一行。
+            .safeAreaInset(edge: .bottom) {
+                Color.clear.frame(height: 64)
+            }
             .navigationTitle("资源")
             .searchable(text: $searchText, prompt: "搜索 App / Bundle ID")
             .toolbar {
@@ -71,30 +79,69 @@ struct LibraryView: View {
                 reload()
             }
         }
+        // 右下角「选择」入口
         .overlay(alignment: .bottomTrailing) {
             if !selectionMode && !items.isEmpty {
                 SelectEntryButton(title: "选择") {
-                    withAnimation(.easeInOut(duration: 0.15)) { selectionMode = true }
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                        selectionMode = true
+                    }
                 }
-                .padding(.trailing, 20)
-                .padding(.bottom, 12)
+                .padding(.trailing, 18)
+                .padding(.bottom, 10)
+                .transition(.scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity))
             }
         }
-        .safeAreaInset(edge: .bottom) {
+        // 多选悬浮胶囊：从右下角「选择」位置缩放展开
+        .overlay(alignment: .bottom) {
             if selectionMode {
-                BatchActionBar(
-                    allSelected: allFilteredSelected,
-                    count: selectedIDs.count,
-                    onToggleAll: toggleSelectAll,
-                    onShare: { shareURLs = selectedURLs },
-                    onDelete: { confirmDelete = true },
-                    onFinish: exitSelection
-                )
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                FloatingBatchBar(items: [
+                    BatchBarItem(
+                        id: "all",
+                        title: allFilteredSelected ? "取消全选" : "全选",
+                        action: toggleSelectAll
+                    ),
+                    BatchBarItem(
+                        id: "sign",
+                        title: "签名",
+                        enabled: !selectedIDs.isEmpty,
+                        action: batchSign
+                    ),
+                    BatchBarItem(
+                        id: "share",
+                        title: "分享",
+                        enabled: !selectedIDs.isEmpty,
+                        action: { shareURLs = selectedURLs }
+                    ),
+                    BatchBarItem(
+                        id: "delete",
+                        title: "删除",
+                        role: .danger,
+                        enabled: !selectedIDs.isEmpty,
+                        action: { confirmDelete = true }
+                    ),
+                    BatchBarItem(id: "done", title: "完成", role: .primary, action: exitSelection)
+                ])
+                .padding(.bottom, 8)
+                .transition(.scale(scale: 0.82, anchor: .bottomTrailing).combined(with: .opacity))
             }
         }
-        .toolbar(selectionMode ? .hidden : .visible, for: .tabBar)
-        .animation(.easeInOut(duration: 0.15), value: selectionMode)
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: selectionMode)
+        // 批量/单包签名进度（批量时本页可见）
+        .overlay {
+            if state.busy {
+                VStack(spacing: 10) {
+                    ProgressView(value: state.progress).frame(width: 190)
+                    Text(state.statusText)
+                        .font(.footnote)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.horizontal, 22)
+                .padding(.vertical, 18)
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                .padding(.horizontal, 44)
+            }
+        }
         .sheet(isPresented: Binding(
             get: { shareURLs != nil },
             set: { if !$0 { shareURLs = nil } }
@@ -109,8 +156,13 @@ struct LibraryView: View {
             Button("删除 \(selectedIDs.count) 项", role: .destructive) { deleteSelected() }
             Button("取消", role: .cancel) {}
         }
+        .alert("批量签名完成", isPresented: $showBatchDone) {
+            Button("留在资源页", role: .cancel) {}
+            Button("查看已签名") { state.selectedTab = 1 }
+        } message: {
+            Text("成功签名 \(batchDoneCount) 个 IPA，成品已保存到「已签名」。")
+        }
         .onChange(of: state.pickedIPA) { url in
-            // 从微信/文件 App 用「用其他应用打开」导入后，直接进签名配置页
             guard let url else { return }
             reload()
             path.append(url)
@@ -192,7 +244,9 @@ struct LibraryView: View {
     }
 
     private func exitSelection() {
-        selectionMode = false
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+            selectionMode = false
+        }
         selectedIDs.removeAll()
     }
 
@@ -200,6 +254,26 @@ struct LibraryView: View {
         selectedURLs.forEach { try? FileManager.default.removeItem(at: $0) }
         exitSelection()
         reload()
+    }
+
+    private func batchSign() {
+        guard let cert = state.selectedCert else {
+            state.errorMessage = "请先在「证书」页导入并选择签名证书"
+            return
+        }
+        let urls = selectedURLs
+        exitSelection()
+        guard !urls.isEmpty else { return }
+
+        Task {
+            let result = await state.signBatch(urls: urls, cert: cert)
+            if !result.failures.isEmpty {
+                state.errorMessage = "成功 \(result.successCount)/\(result.totalCount)。\n" + result.failures.joined(separator: "\n")
+            } else if result.successCount > 0 {
+                batchDoneCount = result.successCount
+                showBatchDone = true
+            }
+        }
     }
 
     private func reload() {
@@ -220,7 +294,6 @@ struct LibraryView: View {
                 if ext == "ipa" {
                     reload()
                 } else {
-                    // p12 / mobileprovision 等交给 AppState 跳到证书流程
                     state.classifyImportedFile(url)
                 }
             case .failure(let err):
@@ -278,7 +351,6 @@ private struct LibraryRow: View {
     }
 }
 
-/// 没有真实图标资源时的首字母色块（AppIconView 内部也使用同一视觉）。
 struct AppIconTile: View {
     let initial: String
     let colorHex: String
@@ -312,8 +384,6 @@ extension Color {
     }
 }
 
-/// 资源空态主按钮内容：加号默认弱化，按下时与文字同亮度，
-/// 避免左侧图标抢眼，造成“文字没在按钮里居中”的错觉。
 private struct ImportIPAButtonLabel: View {
     @Environment(\.wysignButtonPressed) private var pressed
 
