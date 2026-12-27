@@ -57,7 +57,7 @@ targets:
         CFBundleDisplayName: 无忧签
         CFBundleName: WYSign
         CFBundleShortVersionString: "0.1.0"
-        CFBundleVersion: "19"
+        CFBundleVersion: "20"
         UILaunchScreen: {}
         UIApplicationSupportsIndirectInputEvents: true
         UISupportsDocumentBrowser: false

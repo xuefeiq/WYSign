@@ -1,9 +1,11 @@
 import SwiftUI
 
 /// 底部第 4 个 Tab：设置。
-/// 统一文件导入、R2 公网分发、缓存清理、版本与证书信息、安装说明。
+/// 只保留全局导入、公网安装入口、缓存、关于与安装帮助；
+/// 证书管理已独立为底部「证书」Tab，不再在此重复展示。
 struct SettingsView: View {
     @EnvironmentObject var state: AppState
+    @ObservedObject private var r2 = R2ConfigStore.shared
 
     @State private var importing = false
     @State private var cacheBytes: Int64 = 0
@@ -34,12 +36,28 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Section {
-                    R2SettingsContent()
-                } header: {
-                    Text("公网安装（Cloudflare R2）")
+                Section("分发") {
+                    NavigationLink {
+                        R2SettingsScreen()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "icloud.and.arrow.up.fill")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 28, height: 28)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(Color.blue)
+                                )
+                            Text("公网安装")
+                            Spacer(minLength: 8)
+                            Text(r2.isConfigured ? "已配置" : "未配置")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 } footer: {
-                    Text("Access Key / Secret Key 仅保存在本机钥匙串；IPA 与安装清单上传到你自己的 R2 桶，通过 HTTPS 唤起系统安装。密钥可随时在 Cloudflare 后台吊销。")
+                    Text("配置你自己的 Cloudflare R2 后，签名成品可上传并通过 HTTPS 一键安装；密钥仅保存在本机钥匙串。")
                 }
 
                 Section("存储") {
@@ -54,17 +72,6 @@ struct SettingsView: View {
                     .disabled(state.busy)
                 }
 
-                Section("证书") {
-                    LabeledContent("已导入证书", value: "\(state.certs.count) 个")
-                    if let c = state.selectedCert {
-                        LabeledContent("当前证书", value: c.alias)
-                        LabeledContent("到期时间", value: c.expireText)
-                        LabeledContent("类型", value: c.isInHouse ? "企业（不限设备）" : "设备白名单")
-                    } else {
-                        Text("尚未选择证书").foregroundStyle(.secondary)
-                    }
-                }
-
                 Section("关于") {
                     LabeledContent("版本", value: versionText)
                     LabeledContent("Bundle ID", value: "com.wysign.app")
@@ -75,7 +82,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("签名后怎么安装？")
                             .font(.subheadline.weight(.semibold))
-                        Text("1. 在上方配置 Cloudflare R2 后，签名完成可自动上传并唤起系统安装，也可在「已签名」页左滑点「在线安装」；\n2. 未配置 R2 时，可在「已签名」页点成品或左滑「分享」，存到「文件」/ AirDrop，再用电脑端工具安装；\n3. 直接访问 127.0.0.1 的本地链接由系统安装守护进程发起、无法回到本 App，已验证不可用。")
+                        Text("1. 在「公网安装」里配置 Cloudflare R2 后，签名完成可自动上传并唤起系统安装，也可在「已签名」页点成品，在气泡菜单选「安装」；\n2. 未配置 R2 时，可在「已签名」页点成品选「分享」，存到「文件」/ AirDrop，再用电脑端工具安装；\n3. 直接访问 127.0.0.1 的本地链接由系统安装守护进程发起、无法回到本 App，已验证不可用。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

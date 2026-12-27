@@ -5,6 +5,7 @@ struct SignedListView: View {
     @ObservedObject private var r2 = R2ConfigStore.shared
 
     @State private var shareURLs: [URL]?
+    @State private var searchText = ""
 
     // 多选
     @State private var selectionMode = false
@@ -15,8 +16,19 @@ struct SignedListView: View {
     @State private var activeMenuID: String?
     @State private var detail: SignedRecord?
 
+    private var filtered: [SignedRecord] {
+        let q = searchText.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return state.signed }
+        return state.signed.filter {
+            $0.title.localizedCaseInsensitiveContains(q)
+            || $0.bundleID.localizedCaseInsensitiveContains(q)
+            || $0.ipaFileName.localizedCaseInsensitiveContains(q)
+            || $0.certAlias.localizedCaseInsensitiveContains(q)
+        }
+    }
+
     private var allSelected: Bool {
-        !state.signed.isEmpty && state.signed.allSatisfy { selectedIDs.contains($0.id) }
+        !filtered.isEmpty && filtered.allSatisfy { selectedIDs.contains($0.id) }
     }
 
     private var selectedRecords: [SignedRecord] {
@@ -29,17 +41,25 @@ struct SignedListView: View {
                 Section {
                     if state.signed.isEmpty {
                         emptyView
+                    } else if filtered.isEmpty {
+                        noMatchView
                     } else {
-                        ForEach(state.signed) { rec in
+                        ForEach(filtered) { rec in
                             row(for: rec)
                         }
                     }
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
-                WYPageHeader("已签名") {
-                    countBadge
+                VStack(spacing: 0) {
+                    WYPageHeader("已签名") {
+                        countBadge
+                    }
+                    searchBar
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 10)
                 }
+                .background(Color(.systemGroupedBackground))
             }
             .safeAreaInset(edge: .bottom) {
                 Color.clear.frame(height: 64)
@@ -155,7 +175,7 @@ struct SignedListView: View {
         .onDisappear { activeMenuID = nil }
     }
 
-    // MARK: - 数量胶囊
+    // MARK: - 顶部控件
 
     @ViewBuilder
     private var countBadge: some View {
@@ -169,6 +189,32 @@ struct SignedListView: View {
         }
     }
 
+    private var searchBar: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            TextField("搜索应用 / Bundle ID", text: $searchText)
+                .font(.subheadline)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .background(Color(.secondarySystemFill))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
     private var emptyView: some View {
         VStack(spacing: 10) {
             Image(systemName: "shippingbox")
@@ -176,6 +222,20 @@ struct SignedListView: View {
                 .foregroundStyle(.secondary)
             Text("还没有签过包").font(.headline)
             Text("到「资源」页点一个 IPA，配置后开始签名")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 24)
+    }
+
+    private var noMatchView: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.largeTitle)
+                .foregroundStyle(.secondary)
+            Text("没有匹配的成品").font(.headline)
+            Text("换个应用名、Bundle ID 或证书名试试")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -244,9 +304,9 @@ struct SignedListView: View {
 
     private func toggleSelectAll() {
         if allSelected {
-            selectedIDs.removeAll()
+            filtered.forEach { selectedIDs.remove($0.id) }
         } else {
-            selectedIDs = Set(state.signed.map(\.id))
+            filtered.forEach { selectedIDs.insert($0.id) }
         }
     }
 
