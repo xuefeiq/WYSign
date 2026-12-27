@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// 底部第 1 个 Tab：资源（收件箱里的 IPA）。
-/// 点 IPA 进入签名配置页；支持导入、搜索、多选批量签名/分享/删除。
+/// 点 IPA 行弹出操作气泡；支持导入、搜索、多选批量签名/分享/删除。
 struct LibraryView: View {
     @EnvironmentObject var state: AppState
 
@@ -19,6 +19,10 @@ struct LibraryView: View {
     // 批量签名结果
     @State private var showBatchDone = false
     @State private var batchDoneCount = 0
+
+    // 行操作气泡
+    @State private var activeMenuID: String?
+    @State private var cacheCleared = false
 
     private var filtered: [IPALibraryItem] {
         let q = searchText.trimmingCharacters(in: .whitespaces)
@@ -83,6 +87,7 @@ struct LibraryView: View {
         .overlay(alignment: .bottomTrailing) {
             if !selectionMode && !items.isEmpty {
                 SelectEntryButton(title: "选择") {
+                    activeMenuID = nil
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
                         selectionMode = true
                     }
@@ -127,6 +132,39 @@ struct LibraryView: View {
             }
         }
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: selectionMode)
+        // 行操作气泡（锚定到被点击的 IPA 行）
+        .overlayPreferenceValue(RowAnchorKey.self) { anchors in
+            GeometryReader { proxy in
+                if let id = activeMenuID,
+                   let anchor = anchors[id],
+                   let item = items.first(where: { $0.id == id }) {
+                    RowActionBubble(
+                        title: item.displayName,
+                        actions: [
+                            BubbleAction(title: "签名") {
+                                activeMenuID = nil
+                                path.append(item.url)
+                            },
+                            BubbleAction(title: "分享") {
+                                activeMenuID = nil
+                                shareURLs = [item.url]
+                            },
+                            BubbleAction(title: "删除", destructive: true) {
+                                activeMenuID = nil
+                                delete(item)
+                            },
+                            BubbleAction(title: "删除缓存", destructive: true) {
+                                activeMenuID = nil
+                                clearCache()
+                            }
+                        ],
+                        anchor: proxy[anchor],
+                        containerSize: proxy.size,
+                        onDismiss: { activeMenuID = nil }
+                    )
+                }
+            }
+        }
         // 批量/单包签名进度（批量时本页可见）
         .overlay {
             if state.busy {
@@ -162,6 +200,15 @@ struct LibraryView: View {
         } message: {
             Text("成功签名 \(batchDoneCount) 个 IPA，成品已保存到「已签名」。")
         }
+        .alert("缓存已清理", isPresented: $cacheCleared) {
+            Button("好的", role: .cancel) {}
+        } message: {
+            Text("图标缓存与签名临时文件已清除，下次打开会重新提取图标。")
+        }
+        .onChange(of: selectionMode) { selecting in
+            if selecting { activeMenuID = nil }
+        }
+        .onDisappear { activeMenuID = nil }
         .onChange(of: state.pickedIPA) { url in
             guard let url else { return }
             reload()
@@ -183,8 +230,16 @@ struct LibraryView: View {
             }
             .buttonStyle(.plain)
         } else {
-            NavigationLink(value: item.url) {
+            Button {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                    activeMenuID = item.id
+                }
+            } label: {
                 LibraryRow(item: item)
+            }
+            .buttonStyle(.plain)
+            .anchorPreference(key: RowAnchorKey.self, value: .bounds) { anchor in
+                [item.id: anchor]
             }
             .swipeActions(edge: .trailing) {
                 Button(role: .destructive) {
@@ -274,6 +329,14 @@ struct LibraryView: View {
                 showBatchDone = true
             }
         }
+    }
+
+    private func clearCache() {
+        state.clearCaches()
+        if let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            try? FileManager.default.removeItem(at: caches.appendingPathComponent("WYIcons"))
+        }
+        cacheCleared = true
     }
 
     private func reload() {
