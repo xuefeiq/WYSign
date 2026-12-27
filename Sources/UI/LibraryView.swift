@@ -24,6 +24,9 @@ struct LibraryView: View {
     @State private var activeMenuID: String?
     @State private var cacheCleared = false
 
+    // LiveContainer 兼容：批量签名时是否移除扩展（与签名配置页同一持久化开关）
+    @AppStorage("wysign.stripExtensions") private var stripExtensions = false
+
     private var filtered: [IPALibraryItem] {
         let q = searchText.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return items }
@@ -367,7 +370,7 @@ struct LibraryView: View {
         guard !urls.isEmpty else { return }
 
         Task {
-            let result = await state.signBatch(urls: urls, cert: cert)
+            let result = await state.signBatch(urls: urls, cert: cert, stripExtensions: stripExtensions)
             if !result.failures.isEmpty {
                 state.errorMessage = "成功 \(result.successCount)/\(result.totalCount)。\n" + result.failures.joined(separator: "\n")
             } else if result.successCount > 0 {

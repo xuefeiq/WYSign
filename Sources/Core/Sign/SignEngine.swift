@@ -31,6 +31,7 @@ final class SignEngine: @unchecked Sendable {
         certDir: URL,
         bundleIDOverride: String?,
         displayName: String?,
+        stripExtensions: Bool = false,
         progress: @escaping (String, Double) -> Void
     ) throws -> Result {
         let fm = FileManager.default
@@ -44,7 +45,12 @@ final class SignEngine: @unchecked Sendable {
         let appDir = try IPAArchive.extract(ipa: ipa, to: jobDir)
         let appName = appDir.deletingPathExtension().lastPathComponent
 
-        // 2. 清旧签名
+        // 2. LiveContainer 兼容：按需先移除扩展/手表组件，再清旧签名。
+        if stripExtensions {
+            progress("移除扩展组件…", 0.10)
+            _ = try IPAArchive.removeAppExtensions(in: appDir)
+        }
+
         progress("清理旧签名…", 0.15)
         try IPAArchive.cleanSignature(in: appDir)
 

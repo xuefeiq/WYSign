@@ -18,6 +18,9 @@ struct SignConfigView: View {
     /// 签名完成后是否自动安装/导出（持久化）
     @AppStorage("wysign.installAfterSign") private var installAfterSign = false
 
+    /// LiveContainer 兼容：签名前移除扩展/手表组件（持久化）
+    @AppStorage("wysign.stripExtensions") private var stripExtensions = false
+
     /// 标记最近一次完成是本页发起的，避免进入页面时响应旧记录
     @State private var pendingSign = false
     @State private var shareURL: URL?
@@ -50,6 +53,13 @@ struct SignConfigView: View {
                 Text(r2.isConfigured
                      ? "已配置 R2：开启后签名完成会自动上传并唤起系统安装。iOS 不允许静默安装，仍需在系统弹窗确认；点取消只会关闭弹窗。"
                      : "未配置公网分发：开启后签名完成会打开系统分享。到「设置 → 公网安装（R2）」填好密钥后，可自动上传并一键安装。")
+                    .font(.caption)
+            }
+
+            Section {
+                Toggle("移除扩展与手表组件", isOn: $stripExtensions)
+            } footer: {
+                Text("兼容 LiveContainer：开启后删除 PlugIns 里的通知、分享、Widget 等扩展和 Watch 组件再签名。遇到扩展不匹配、安装失败或在 LiveContainer 中闪退时开启；普通安装可关闭以保留完整功能。批量签名会沿用此开关。")
                     .font(.caption)
             }
 
@@ -229,7 +239,8 @@ struct SignConfigView: View {
             ipa: ipaURL,
             cert: cert,
             bundleIDOverride: bundleID.trimmingCharacters(in: .whitespaces).isEmpty ? nil : bundleID,
-            displayName: displayName.trimmingCharacters(in: .whitespaces).isEmpty ? nil : displayName
+            displayName: displayName.trimmingCharacters(in: .whitespaces).isEmpty ? nil : displayName,
+            stripExtensions: stripExtensions
         )
     }
 }

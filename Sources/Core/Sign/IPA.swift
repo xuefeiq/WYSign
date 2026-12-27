@@ -126,6 +126,47 @@ enum IPAArchive {
         try writer.write(to: ipa)
     }
 
+    /// 移除全部扩展与内嵌手表 App（LiveContainer 兼容包）。
+    ///
+    /// LiveContainer 只运行主 App，不支持 appex / Watch 嵌套 bundle；
+    /// 免费证书也无法为每个扩展单独注册 App ID。保留这些组件时，
+    /// 容易在安装或启动阶段因描述文件/签名不匹配失败。这里删除：
+    /// - `<App>.app/PlugIns/`（通知、分享、Widget 等 .appex）
+    /// - `<App>.app/Watch/`（内嵌 watchOS App）
+    ///
+    /// 保留 `Frameworks/`（主 App 运行依赖的动态库）。
+    /// - Returns: 删除的条目数量。
+    @discardableResult
+    static func removeAppExtensions(in appDir: URL) throws -> Int {
+        let fm = FileManager.default
+        var removed = 0
+
+        for dirName in ["PlugIns", "Watch"] {
+            let dir = appDir.appendingPathComponent(dirName, isDirectory: true)
+            guard fm.fileExists(atPath: dir.path) else { continue }
+            let count = (try? fm.contentsOfDirectory(atPath: dir.path).count) ?? 1
+            try fm.removeItem(at: dir)
+            removed += max(1, count)
+        }
+
+        // 兜底：删除非标准位置残留的 .appex（正常都在 PlugIns 内）。
+        if let enumerator = fm.enumerator(
+            at: appDir,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: []
+        ) {
+            var leftovers: [URL] = []
+            for case let url as URL in enumerator where url.pathExtension == "appex" {
+                leftovers.append(url)
+            }
+            for url in leftovers {
+                try? fm.removeItem(at: url)
+                removed += 1
+            }
+        }
+        return removed
+    }
+
     /// 清理签名遗留（重签前必须删）
     static func cleanSignature(in appDir: URL) throws {
         let fm = FileManager.default

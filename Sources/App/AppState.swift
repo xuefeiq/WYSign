@@ -131,7 +131,7 @@ final class AppState: ObservableObject, @unchecked Sendable {
 
     // MARK: 签名
 
-    func sign(ipa: URL, cert: CertBundle, bundleIDOverride: String?, displayName: String?) {
+    func sign(ipa: URL, cert: CertBundle, bundleIDOverride: String?, displayName: String?, stripExtensions: Bool = false) {
         busy = true
         errorMessage = nil
         progress = 0
@@ -158,7 +158,8 @@ final class AppState: ObservableObject, @unchecked Sendable {
                     cert: cert,
                     certDir: certDir,
                     bundleIDOverride: bundleIDOverride,
-                    displayName: displayName
+                    displayName: displayName,
+                    stripExtensions: stripExtensions
                 ) { text, p in
                     Task { @MainActor in
                         self.statusText = text
@@ -195,7 +196,7 @@ final class AppState: ObservableObject, @unchecked Sendable {
     /// 批量签名：串行处理多个 IPA，共用同一张证书；单个失败不影响后续，
     /// 进度映射为整体进度（第 n/总数 + 当前引擎阶段）。
     @discardableResult
-    func signBatch(urls: [URL], cert: CertBundle) async -> BatchSignResult {
+    func signBatch(urls: [URL], cert: CertBundle, stripExtensions: Bool = false) async -> BatchSignResult {
         guard !urls.isEmpty else {
             return BatchSignResult(successCount: 0, failures: [])
         }
@@ -234,7 +235,8 @@ final class AppState: ObservableObject, @unchecked Sendable {
                         cert: cert,
                         certDir: certDir,
                         bundleIDOverride: nil,
-                        displayName: nil
+                        displayName: nil,
+                        stripExtensions: stripExtensions
                     ) { text, p in
                         Task { @MainActor in
                             let base = Double(index) / Double(total)
