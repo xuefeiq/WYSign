@@ -36,11 +36,13 @@ struct SignedListView: View {
                     }
                 }
             }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                WYPageHeader("已签名") {
+                    countBadge
+                }
+            }
             .safeAreaInset(edge: .bottom) {
                 Color.clear.frame(height: 64)
-            }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                titleBar
             }
             .overlay {
                 if state.busy {
@@ -153,38 +155,18 @@ struct SignedListView: View {
         .onDisappear { activeMenuID = nil }
     }
 
-    // MARK: - 标题（数量在右，仅有成品时显示；按中文字形中线对齐）
+    // MARK: - 数量胶囊
 
-    private let titleSize: CGFloat = 34
-
-    private var titleBar: some View {
-        HStack(alignment: .wyTitleCenter, spacing: 10) {
-            Text("已签名")
-                .font(.system(size: titleSize, weight: .bold))
-                .alignmentGuide(.wyTitleCenter) { d in
-                    // 中文粗体字形视觉中线约在基线上方 0.38em，
-                    // 比直接对齐行盒几何中心更准。
-                    d[.lastTextBaseline] - titleSize * 0.38
-                }
-
-            Spacer(minLength: 0)
-
-            if !state.signed.isEmpty {
-                Text("\(state.signed.count)")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(minWidth: 22, minHeight: 22)
-                    .padding(.horizontal, 7)
-                    .background(Capsule().fill(Color(.secondarySystemFill)))
-                    .alignmentGuide(.wyTitleCenter) { d in
-                        d[VerticalAlignment.center]
-                    }
-            }
+    @ViewBuilder
+    private var countBadge: some View {
+        if !state.signed.isEmpty {
+            Text("\(state.signed.count)")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 22, minHeight: 22)
+                .padding(.horizontal, 7)
+                .background(Capsule().fill(Color(.secondarySystemFill)))
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 4)
-        .padding(.bottom, 10)
-        .background(Color(.systemGroupedBackground))
     }
 
     private var emptyView: some View {
@@ -418,15 +400,4 @@ private struct DetailRow: View {
         }
         .padding(.vertical, 2)
     }
-}
-
-// 标题与右侧数量胶囊按视觉中线对齐用。
-private struct WYTitleCenterKey: AlignmentID {
-    static func defaultValue(in context: ViewDimensions) -> CGFloat {
-        context[VerticalAlignment.center]
-    }
-}
-
-extension VerticalAlignment {
-    static let wyTitleCenter = VerticalAlignment(WYTitleCenterKey.self)
 }

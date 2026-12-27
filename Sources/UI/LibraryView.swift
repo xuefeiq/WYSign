@@ -53,28 +53,23 @@ struct LibraryView: View {
                     }
                 }
             }
+            // 统一顶部：标题 + 搜索框（隐藏系统导航栏后自行承载）。
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 0) {
+                    WYPageHeader("资源") {
+                        importButton
+                    }
+                    searchBar
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 10)
+                }
+                .background(Color(.systemGroupedBackground))
+            }
             // 给悬浮操作条预留空间，避免挡住最后一行。
             .safeAreaInset(edge: .bottom) {
                 Color.clear.frame(height: 64)
             }
-            .navigationTitle("资源")
-            .searchable(text: $searchText, prompt: "搜索 App / Bundle ID")
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    if !selectionMode {
-                        Button {
-                            importFile()
-                        } label: {
-                            if importing {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Label("导入", systemImage: "plus")
-                            }
-                        }
-                        .disabled(importing)
-                    }
-                }
-            }
+            .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: URL.self) { url in
                 SignConfigView(ipaURL: url)
             }
@@ -215,6 +210,55 @@ struct LibraryView: View {
             path.append(url)
             state.pickedIPA = nil
         }
+    }
+
+    // MARK: - 顶部控件
+
+    private var importButton: some View {
+        Button {
+            importFile()
+        } label: {
+            Group {
+                if importing {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "plus")
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(.primary)
+                }
+            }
+            .frame(width: 40, height: 40)
+            .background(Circle().fill(Color(.secondarySystemGroupedBackground)))
+            .shadow(color: .black.opacity(0.10), radius: 6, x: 0, y: 2)
+        }
+        .buttonStyle(.plain)
+        .disabled(importing)
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            TextField("搜索 App / Bundle ID", text: $searchText)
+                .font(.subheadline)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .background(Color(.secondarySystemFill))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     @ViewBuilder
