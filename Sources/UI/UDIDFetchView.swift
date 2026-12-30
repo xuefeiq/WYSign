@@ -11,6 +11,8 @@ struct UDIDFetchView: View {
     @AppStorage("wysign.iosVersion") private var iosVersion = ""
     @AppStorage("wysign.udidFetchedAt") private var fetchedAt: Double = 0
     @AppStorage("wysign.udidSource") private var udidSource = ""
+    /// 最近一次采集会话 token，持久化以便 App 被系统回收/重启后仍能手动查询（KV 30 分钟有效）。
+    @AppStorage("wysign.udidSessionToken") private var savedToken = ""
 
     @State private var token: String?
     @State private var polling = false
@@ -20,6 +22,11 @@ struct UDIDFetchView: View {
     @State private var showHealthAlert = false
     @State private var healthMessage = ""
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
+
+    private enum PollOutcome {
+        case ready, waiting, expired, failed
+    }
 
     private var trimmedBase: String {
         workerBase
@@ -88,15 +95,16 @@ struct UDIDFetchView: View {
 
             Section("安装后没反应？") {
                 Button("我已安装，立即查询") {
-                    if let token {
-                        pollTask?.cancel()
-                        pollTask = Task { await poll(token: token) }
-                    } else {
+                    guard let current = resolvedToken() else {
                         statusText = "请先点「获取本机 UDID」生成会话。"
+                        return
                     }
+                    pollTask?.cancel()
+                    polling = true
+                    pollTask = Task { await poll(token: current) }
                 }
-                .disabled(token == nil || polling)
-                Text("回调依赖手机能访问 Worker（蜂窝/Wi‑Fi 均可）。若安装末尾提示描述文件错误，只要 UDID 已上报，可忽略并回到本页查询；完成后可在系统设置删除该描述文件。")
+                .disabled((token == nil && savedToken.isEmpty) || polling)
+                Text("回调依赖手机能访问 Worker（蜂窝/Wi‑Fi 均可）。从系统设置装完描述文件切回本页时会自动查询；若安装末尾提示描述文件错误，只要 UDID 已上报，可忽略并回到本页查询；完成后可在系统设置删除该描述文件。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -162,6 +170,20 @@ struct UDIDFetchView: View {
         .navigationTitle("本机 UDID")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
+        .onAppear {
+            // App 重启后从持久化会话恢复 token，使「立即查询」仍可用（KV 30 分钟内）。
+            if token == nil, !savedToken.isEmpty {
+                token = savedToken
+            }
+        }
+        .onChange(of: scenePhase) { phase in
+            // 从 Safari / 系统设置安装描述文件后切回 App：后台轮询可能已被挂起，
+            // 回前台立即做若干次短查询补齐结果。
+            guard phase == .active, udid.isEmpty, let current = resolvedToken() else { return }
+            pollTask?.cancel()
+            polling = true
+            pollTask = Task { await foregroundRefresh(token: current) }
+        }
         .onDisappear { pollTask?.cancel() }
         .alert("无法连接采集服务", isPresented: $showHealthAlert) {
             Button("改用手动输入", role: .cancel) {
@@ -189,6 +211,15 @@ struct UDIDFetchView: View {
         return cleaned
     }
 
+    private func resolvedToken() -> String? {
+        if let token, !token.isEmpty { return token }
+        if !savedToken.isEmpty {
+            token = savedToken
+            return savedToken
+        }
+        return nil
+    }
+
     private func pasteManual() {
         guard let text = UIPasteboard.general.string?
             .trimmingCharacters(in: .whitespacesAndNewlines),
@@ -208,6 +239,7 @@ struct UDIDFetchView: View {
         pollTask?.cancel()
         polling = false
         token = nil
+        savedToken = ""
         udid = value
         udidSource = "manual"
         deviceName = ""
@@ -272,6 +304,7 @@ struct UDIDFetchView: View {
     private func beginProfileFlow() {
         let token = UUID().uuidString.lowercased()
         self.token = token
+        savedToken = token
         udid = ""
         udidSource = "worker"
         statusText = "正在打开描述文件下载…"
@@ -293,45 +326,90 @@ struct UDIDFetchView: View {
         statusText = "已取消等待，可稍后点「立即查询」。"
     }
 
+    // MARK: - 轮询
+
+    @MainActor
+    private func applySuccess(_ json: [String: Any], udid value: String) {
+        udid = value
+        udidSource = "worker"
+        deviceName = json["deviceName"] as? String ?? ""
+        product = json["product"] as? String ?? ""
+        iosVersion = json["version"] as? String ?? ""
+        fetchedAt = Date().timeIntervalSince1970
+        savedToken = ""
+        statusText = "已获取本机 UDID，后续 Apple ID 自签将使用它。"
+        pollTask?.cancel()
+        polling = false
+    }
+
+    /// 查询一次轮询接口；404 视为会话过期并清除持久 token。
+    @MainActor
+    private func queryOnce(token: String) async -> PollOutcome {
+        let base = trimmedBase
+        guard let url = URL(string: "\(base)/api/poll?token=\(token)") else { return .failed }
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+            guard let http = response as? HTTPURLResponse else { return .failed }
+            if http.statusCode == 404 {
+                statusText = "会话已过期，请重新获取。"
+                self.token = nil
+                savedToken = ""
+                polling = false
+                return .expired
+            }
+            guard http.statusCode == 200,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            else { return .failed }
+
+            if json["status"] as? String == "ready",
+               let value = json["udid"] as? String,
+               !value.isEmpty {
+                applySuccess(json, udid: value)
+                return .ready
+            }
+            return .waiting
+        } catch {
+            return .failed
+        }
+    }
+
     @MainActor
     private func poll(token: String) async {
         defer { polling = false }
-        let base = trimmedBase
-        // 最多等待约 3 分钟（72 × 2.5s）。
+        // 最多等待约 3 分钟（72 × 2.5s）。App 在前台时使用；进后台后由回前台刷新接管。
         for _ in 0..<72 {
             if Task.isCancelled { return }
             try? await Task.sleep(nanoseconds: 2_500_000_000)
             if Task.isCancelled { return }
 
-            guard let url = URL(string: "\(base)/api/poll?token=\(token)") else { continue }
-            do {
-                let (data, response) = try await URLSession.shared.data(from: url)
-                guard let http = response as? HTTPURLResponse else { continue }
-                if http.statusCode == 404 {
-                    statusText = "会话已过期，请重新获取。"
-                    return
-                }
-                guard http.statusCode == 200,
-                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-                else { continue }
-
-                if json["status"] as? String == "ready",
-                   let value = json["udid"] as? String,
-                   !value.isEmpty {
-                    udid = value
-                    udidSource = "worker"
-                    deviceName = json["deviceName"] as? String ?? ""
-                    product = json["product"] as? String ?? ""
-                    iosVersion = json["version"] as? String ?? ""
-                    fetchedAt = Date().timeIntervalSince1970
-                    statusText = "已获取本机 UDID，后续 Apple ID 自签将使用它。"
-                    return
-                }
+            let outcome = await queryOnce(token: token)
+            switch outcome {
+            case .ready, .expired:
+                return
+            case .failed:
+                statusText = "网络异常，正在重试…"
+            case .waiting:
                 statusText = "等待系统安装描述文件并回调…"
-            } catch {
-                statusText = "网络异常，正在重试：\(error.localizedDescription)"
             }
         }
         statusText = "等待超时。完成描述文件安装后可点「我已安装，立即查询」。"
+    }
+
+    /// 从设置/Safari 回到 App 时的短重试：约 20 秒，覆盖回调稍晚于界面切换的情况。
+    @MainActor
+    private func foregroundRefresh(token: String) async {
+        defer { polling = false }
+        for _ in 0..<10 {
+            if Task.isCancelled { return }
+            let outcome = await queryOnce(token: token)
+            if outcome == .ready || outcome == .expired { return }
+            if outcome == .waiting {
+                statusText = "正在查询安装回调…"
+            }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+        }
+        if udid.isEmpty {
+            statusText = "暂未收到回调。若已完成描述文件安装，可点「我已安装，立即查询」。"
+        }
     }
 }
