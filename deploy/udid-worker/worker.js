@@ -74,51 +74,43 @@ function extractDevice(body) {
 }
 
 function enrollmentProfile(origin, token) {
-  const uuid1 = uuid();
-  const uuid2 = uuid();
+  // OTA Profile Service：顶层 payload 类型必须是 Profile Service，
+  // 且 PayloadContent 是包含 URL / DeviceAttributes 的“字典”（不是数组）。
+  // 结构参考 Apple《Over-the-Air Profile Delivery》Profile Service Payload。
+  const profileUUID = uuid();
   const callback = `${origin}/callback?token=${encodeURIComponent(token)}`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>PayloadContent</key>
-  <array>
-    <dict>
-      <key>PayloadType</key>
-      <string>Profile Service</string>
-      <key>PayloadVersion</key>
-      <integer>1</integer>
-      <key>PayloadIdentifier</key>
-      <string>com.wysign.udid.enroll</string>
-      <key>PayloadUUID</key>
-      <string>${uuid1}</string>
-      <key>URL</key>
-      <string>${xmlEscape(callback)}</string>
-      <key>DeviceAttributes</key>
-      <array>
-        <string>UDID</string>
-        <string>DEVICE_NAME</string>
-        <string>PRODUCT</string>
-        <string>VERSION</string>
-        <string>MEID</string>
-        <string>SERIAL</string>
-      </array>
-    </dict>
-  </array>
+  <dict>
+    <key>URL</key>
+    <string>${xmlEscape(callback)}</string>
+    <key>DeviceAttributes</key>
+    <array>
+      <string>UDID</string>
+      <string>DEVICE_NAME</string>
+      <string>PRODUCT</string>
+      <string>VERSION</string>
+      <string>MEID</string>
+      <string>SERIAL</string>
+    </array>
+  </dict>
   <key>PayloadType</key>
-  <string>Configuration</string>
+  <string>Profile Service</string>
+  <key>PayloadVersion</key>
+  <integer>1</integer>
+  <key>PayloadIdentifier</key>
+  <string>com.wysign.udid.enroll</string>
+  <key>PayloadUUID</key>
+  <string>${profileUUID}</string>
   <key>PayloadDisplayName</key>
   <string>无忧签 · 设备登记</string>
   <key>PayloadDescription</key>
   <string>仅用于读取本机 UDID 以生成描述文件，不包含任何账号或证书信息。</string>
   <key>PayloadOrganization</key>
   <string>WYSign</string>
-  <key>PayloadIdentifier</key>
-  <string>com.wysign.udid</string>
-  <key>PayloadUUID</key>
-  <string>${uuid2}</string>
-  <key>PayloadVersion</key>
-  <integer>1</integer>
 </dict>
 </plist>`;
 }
@@ -216,8 +208,20 @@ export default {
         if (!TOKEN_RE.test(token)) return new Response("bad token", { status: 400 });
         const body = await request.text();
         const device = extractDevice(body);
+        // 诊断日志不打印 UDID 明文，只记录是否解析成功与 body 长度。
+        console.log(
+          `udid callback token=${token.slice(0, 8)} bytes=${body.length} parsed=${device.udid ? "yes" : "no"}`
+        );
         if (!device.udid) {
-          // 即使解析失败也返回收尾 profile，避免 iOS 停在报错页；日志只记长度。
+          // 解析失败也记录一个不含设备标识的状态，便于区分“没回调”和“回调无法解析”。
+          if (kv) {
+            await kv.put(
+              `udid:${token}`,
+              JSON.stringify({ status: "parse_failed", at: Date.now(), bytes: body.length }),
+              { expirationTtl: TOKEN_TTL }
+            );
+          }
+          // 即使解析失败也返回收尾 profile，避免 iOS 停在报错页。
           return profileResponse(finishedProfile());
         }
         if (kv) {
